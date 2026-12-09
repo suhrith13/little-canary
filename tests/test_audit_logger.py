@@ -590,8 +590,16 @@ def test_audit_logger_write_exception_containment_and_privacy(tmp_path, caplog):
         assert exc_marker not in msg
         assert "sensitive_raw_verdict_input" not in msg
 
+    caplog.clear()
     with patch("builtins.open", side_effect=OSError(exc_marker)):
         al._write(private_path, {"verdict": "safe"})
+
+    recorded_messages = [record.message for record in caplog.records]
+    assert any("canary-audit.jsonl" in msg for msg in recorded_messages)
+    assert any("OSError" in msg for msg in recorded_messages)
+    for msg in recorded_messages:
+        assert synth_marker not in msg
+        assert exc_marker not in msg
 
 
 def test_audit_logger_write_time_oserror(tmp_path, caplog):
