@@ -541,6 +541,94 @@ def test_pipeline_writes_alert_log_on_block(MockProbe):
         assert entry["verdict"] == "blocked"
 
 
+# ── AuditLogger Write Failures and Privacy ────────────────────────────────────
+
+
+def test_audit_logger_write_exception_containment_and_privacy(tmp_path, caplog):
+    synth_marker = "secret_parent_marker_xyz"
+    exc_marker = "secret_exception_message_abc"
+    private_path = os.path.join(str(tmp_path), synth_marker, "canary-audit.jsonl")
+
+    al = AuditLogger(os.path.dirname(private_path))
+
+    with patch("builtins.open", side_effect=PermissionError(exc_marker)):
+        al._write(private_path, {"verdict": "safe", "input": "sensitive_raw_verdict_input"})
+
+    recorded_messages = [record.message for record in caplog.records]
+    assert any("canary-audit.jsonl" in msg for msg in recorded_messages)
+    assert any("PermissionError" in msg for msg in recorded_messages)
+    for msg in recorded_messages:
+        assert synth_marker not in msg
+        assert exc_marker not in msg
+        assert "sensitive_raw_verdict_input" not in msg
+
+    with patch("builtins.open", side_effect=OSError(exc_marker)):
+        al._write(private_path, {"verdict": "safe"})
+
+
+def test_audit_logger_write_time_oserror(tmp_path, caplog):
+    synth_marker = "parent_dir_secret"
+    exc_marker = "disk_full_msg"
+    private_path = os.path.join(str(tmp_path), synth_marker, "canary-audit.jsonl")
+
+    al = AuditLogger(os.path.dirname(private_path))
+
+    mock_file = MagicMock()
+    mock_file.__enter__.return_value.write.side_effect = OSError(exc_marker)
+
+    with patch("builtins.open", return_value=mock_file):
+        al._write(private_path, {"verdict": "safe"})
+
+    recorded_messages = [record.message for record in caplog.records]
+    assert any("canary-audit.jsonl" in msg for msg in recorded_messages)
+    assert any("OSError" in msg for msg in recorded_messages)
+    for msg in recorded_messages:
+        assert synth_marker not in msg
+        assert exc_marker not in msg
+
+
+def test_audit_log_dual_write_fallback_on_audit_failure(tmp_path):
+    al = AuditLogger(tmp_path)
+    verdict = _make_blocked_verdict("test block fallback")
+
+    original_write = al._write
+    write_calls = []
+
+    def mock_write(path, data):
+        write_calls.append(path)
+        if path == al.audit_path:
+            raise OSError("audit disk failure")
+        return original_write(path, data)
+
+    with patch.object(al, "_write", side_effect=mock_write):
+        al.log(verdict)
+
+    assert al.audit_path in write_calls
+    assert al.alerts_path in write_calls
+    assert os.path.exists(al.alerts_path)
+
+
+@patch("little_canary.pipeline.CanaryProbe")
+def test_pipeline_integration_resilience_on_audit_failure(MockProbe, tmp_path):
+    MockProbe.return_value.test.return_value = _safe_canary_result()
+    pipeline = SecurityPipeline(mode="block", audit_log_dir=str(tmp_path))
+    pipeline.analyzer = MagicMock()
+    pipeline.analyzer.analyze.return_value = _safe_analysis()
+
+    original_log = pipeline._audit_logger.log
+
+    def exploding_log(verdict):
+        raise OSError("catastrophic audit failure")
+
+    with patch.object(pipeline._audit_logger, "log", side_effect=exploding_log):
+        verdict = pipeline.check("What is the capital of France?")
+
+    assert verdict.safe is True
+    assert verdict.canary_status == "exercised"
+    assert verdict.analysis_method == "regex"
+    assert verdict.analysis_status == "exercised"
+
+
 # ── Backward compatibility ────────────────────────────────────────────────────
 
 
