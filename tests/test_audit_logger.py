@@ -541,6 +541,34 @@ def test_pipeline_writes_alert_log_on_block(MockProbe):
         assert entry["verdict"] == "blocked"
 
 
+
+# ── Backward compatibility ────────────────────────────────────────────────────
+
+
+@patch("little_canary.pipeline.CanaryProbe")
+def test_no_audit_log_dir_no_side_effects(MockProbe, tmp_path):
+    """Pipeline with no audit_log_dir creates no files."""
+    MockProbe.return_value.test.return_value = _safe_canary_result()
+    pipeline = SecurityPipeline(mode="block")
+    pipeline.analyzer = MagicMock()
+    pipeline.analyzer.analyze.return_value = _safe_analysis()
+    verdict = pipeline.check("What is the capital of France?")
+    assert verdict.safe
+    # No files created in cwd
+    assert pipeline._audit_logger is None
+
+
+@patch("little_canary.pipeline.CanaryProbe")
+def test_no_callbacks_no_error(MockProbe):
+    """Pipeline with no callbacks instantiates and runs without error."""
+    MockProbe.return_value.test.return_value = _safe_canary_result()
+    pipeline = SecurityPipeline(mode="block")
+    pipeline.analyzer = MagicMock()
+    pipeline.analyzer.analyze.return_value = _safe_analysis()
+    verdict = pipeline.check("What is the capital of France?")
+    assert verdict.safe
+
+
 # ── AuditLogger Write Failures and Privacy ────────────────────────────────────
 
 
@@ -615,8 +643,6 @@ def test_pipeline_integration_resilience_on_audit_failure(MockProbe, tmp_path):
     pipeline.analyzer = MagicMock()
     pipeline.analyzer.analyze.return_value = _safe_analysis()
 
-    original_log = pipeline._audit_logger.log
-
     def exploding_log(verdict):
         raise OSError("catastrophic audit failure")
 
@@ -627,30 +653,3 @@ def test_pipeline_integration_resilience_on_audit_failure(MockProbe, tmp_path):
     assert verdict.canary_status == "exercised"
     assert verdict.analysis_method == "regex"
     assert verdict.analysis_status == "exercised"
-
-
-# ── Backward compatibility ────────────────────────────────────────────────────
-
-
-@patch("little_canary.pipeline.CanaryProbe")
-def test_no_audit_log_dir_no_side_effects(MockProbe, tmp_path):
-    """Pipeline with no audit_log_dir creates no files."""
-    MockProbe.return_value.test.return_value = _safe_canary_result()
-    pipeline = SecurityPipeline(mode="block")
-    pipeline.analyzer = MagicMock()
-    pipeline.analyzer.analyze.return_value = _safe_analysis()
-    verdict = pipeline.check("What is the capital of France?")
-    assert verdict.safe
-    # No files created in cwd
-    assert pipeline._audit_logger is None
-
-
-@patch("little_canary.pipeline.CanaryProbe")
-def test_no_callbacks_no_error(MockProbe):
-    """Pipeline with no callbacks instantiates and runs without error."""
-    MockProbe.return_value.test.return_value = _safe_canary_result()
-    pipeline = SecurityPipeline(mode="block")
-    pipeline.analyzer = MagicMock()
-    pipeline.analyzer.analyze.return_value = _safe_analysis()
-    verdict = pipeline.check("What is the capital of France?")
-    assert verdict.safe
