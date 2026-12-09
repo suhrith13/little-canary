@@ -626,21 +626,20 @@ def test_audit_logger_write_time_oserror(tmp_path, caplog):
 def test_audit_log_dual_write_fallback_on_audit_failure(tmp_path):
     al = AuditLogger(tmp_path)
     verdict = _make_blocked_verdict("test block fallback")
+    real_open = open
+    opened = []
 
-    original_write = al._write
-    write_calls = []
-
-    def mock_write(path, data):
-        write_calls.append(path)
-        if path == al.audit_path:
+    def fake_open(path, *args, **kwargs):
+        opened.append(str(path))
+        if str(path) == str(al.audit_path):
             raise OSError("audit disk failure")
-        return original_write(path, data)
+        return real_open(path, *args, **kwargs)
 
-    with patch.object(al, "_write", side_effect=mock_write):
+    with patch("builtins.open", side_effect=fake_open):
         al.log(verdict)
 
-    assert al.audit_path in write_calls
-    assert al.alerts_path in write_calls
+    assert str(al.audit_path) in opened
+    assert str(al.alerts_path) in opened
     assert os.path.exists(al.alerts_path)
 
 
